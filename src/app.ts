@@ -8,13 +8,14 @@ import path from "path";
 const app: Express = express();
 const port = 3000;
 
-const INITIAL_COUNTER = 10;
+const INITIAL_COUNTER = 100;
 const LEADERBOARD_FILE = path.join(process.cwd(), "leaderboard.json");
 
 let counter = INITIAL_COUNTER;
 let clicks: ClickEvent[] = [];
 let pendingClicks: ClickEvent[] = [];
 let winner: ClickEvent | null = null;
+let isGameActive = true;
 let totalWins = 0;
 let leaderboardData: Map<string, LeaderboardEntry> = new Map();
 
@@ -37,7 +38,13 @@ interface Player {
 
 type GameEvent =
   | { type: "CLICK"; counter: number; newClicks: ClickEvent[] }
-  | { type: "GAME_OVER"; winner: ClickEvent; newClicks: ClickEvent[] }
+  | {
+      type: "GAME_OVER";
+      winner: ClickEvent;
+      counter: number;
+      newClicks: ClickEvent[];
+      players: Player[];
+    }
   | { type: "GAME_STARTED"; counter: number };
 
 const bus = new EventEmitter();
@@ -90,10 +97,11 @@ function onGameEvent(listener: (event: GameEvent) => void): () => void {
 }
 
 function resetGame() {
-  counter = INITIAL_COUNTER;
+  counter = counter;
   clicks = [];
   pendingClicks = [];
   winner = null;
+  isGameActive = true;
   emitGameEvent({ type: "GAME_STARTED", counter });
   console.log("Game reset at", new Date().toISOString());
   totalWins = 0;
@@ -162,42 +170,51 @@ app.post("/api/v1/clicks", (req: Request, res: Response) => {
   const timestamp = new Date().toISOString();
   const clickEvent = { browserId, displayName, timestamp };
 
-  if (counter > 0) {
-    counter--;
-    clicks.push(clickEvent);
-    pendingClicks.push(clickEvent);
+  counter--;
+  clicks.push(clickEvent);
+  pendingClicks.push(clickEvent);
 
-    if (counter === 0) {
-      winner = clickEvent;
-      totalWins++;
+  if (isGameActive && counter === 0) {
+    // Game was active and just reached 0 - someone won
+    winner = clickEvent;
+    isGameActive = false;
+    totalWins++;
 
-      // Update leaderboard
-      const entry = leaderboardData.get(browserId) || {
-        browserId,
-        displayName,
-        winCount: 0,
-      };
-      entry.displayName = displayName;
-      entry.winCount++;
-      leaderboardData.set(browserId, entry);
-      saveLeaderboard();
+    // Update leaderboard
+    const entry = leaderboardData.get(browserId) || {
+      browserId,
+      displayName,
+      winCount: 0,
+    };
+    entry.displayName = displayName;
+    entry.winCount++;
+    leaderboardData.set(browserId, entry);
+    saveLeaderboard();
 
-      emitGameEvent({ type: "GAME_OVER", winner, newClicks: pendingClicks });
-      pendingClicks = [];
-      res.send({ status: "won", winner });
-      return;
-    }
-
-    emitGameEvent({ type: "CLICK", counter, newClicks: pendingClicks });
+    // Reset counter for countdown to new game
+    counter = INITIAL_COUNTER;
+    emitGameEvent({
+      type: "GAME_OVER",
+      winner,
+      counter,
+      newClicks: pendingClicks,
+      players: getPlayers(),
+    });
     pendingClicks = [];
-    res.send({ status: "ok", counter });
-  } else {
-    clicks.push(clickEvent);
-    pendingClicks.push(clickEvent);
-    emitGameEvent({ type: "CLICK", counter, newClicks: pendingClicks });
-    pendingClicks = [];
-    res.send({ status: "ok", counter, winner });
+    res.send({ status: "won", winner });
+    return;
   }
+
+  if (!isGameActive && counter === 0) {
+    // Post-win countdown reached 0 - auto-reset
+    resetGame();
+    res.send({ status: "ok", counter, winner: null });
+    return;
+  }
+
+  emitGameEvent({ type: "CLICK", counter, newClicks: pendingClicks });
+  pendingClicks = [];
+  res.send({ status: "ok", counter });
 });
 
 app.get("/api/v1/leaderboard", (req: Request, res: Response) => {
@@ -214,28 +231,10 @@ app.get("/api/v1/updates", (req: Request, res: Response) => {
   res.setHeader("Connection", "keep-alive");
   res.flushHeaders();
 
-  res.write(
-    `data: ${JSON.stringify({ counter, newClicks: clicks, totalWins, players: getPlayers(), winner })}\n\n`,
-  );
+  res.write(`data: ${JSON.stringify({ type: "GAME_STARTED", counter })}\n\n`);
 
   const listener = (event: GameEvent) => {
-    switch (event.type) {
-      case "CLICK":
-        res.write(
-          `data: ${JSON.stringify({ counter: event.counter, newClicks: event.newClicks, totalWins, players: getPlayers(), winner })}\n\n`,
-        );
-        break;
-      case "GAME_STARTED":
-        res.write(
-          `data: ${JSON.stringify({ counter: event.counter, newClicks: [], totalWins: 0, players: [], winner: null })}\n\n`,
-        );
-        break;
-      case "GAME_OVER":
-        res.write(
-          `data: ${JSON.stringify({ counter: 0, newClicks: event.newClicks, totalWins, players: getPlayers(), winner: event.winner })}\n\n`,
-        );
-        break;
-    }
+    res.write(`data: ${JSON.stringify(event)}\n\n`);
   };
 
   const unsubscribe = onGameEvent(listener);

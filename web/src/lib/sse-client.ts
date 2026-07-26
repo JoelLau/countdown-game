@@ -1,8 +1,8 @@
-import type { GameState } from "./types";
+import type { GameEvent } from "./types";
 
 export function connectSSE(
   apiUrl: string,
-  onMessage: (data: GameState) => void,
+  onMessage: (data: GameEvent) => void,
   onStatusChange?: (connected: boolean) => void
 ): () => void {
   function connect() {
@@ -10,7 +10,7 @@ export function connectSSE(
 
     eventSource.onmessage = (event) => {
       try {
-        const data = JSON.parse(event.data) as GameState;
+        const data = JSON.parse(event.data) as GameEvent;
         onMessage(data);
       } catch (error) {
         console.error("Failed to parse SSE message:", error);

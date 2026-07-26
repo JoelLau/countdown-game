@@ -1,9 +1,6 @@
 ---
 import "../styles/global.css";
-import CountdownWidget from "../components/CountdownWidget.astro";
-
-const title = "Countdown Game";
-const description = "A realtime multiplayer countdown game. Click to decrement the shared counter. The player who reaches 0 wins!";
+import { CountdownGame } from "../components/CountdownGame";
 ---
 
 <!doctype html>
@@ -11,30 +8,12 @@ const description = "A realtime multiplayer countdown game. Click to decrement t
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>{title}</title>
-    <meta name="description" content={description} />
-    <meta property="og:title" content={title} />
-    <meta property="og:description" content={description} />
-    <meta property="og:type" content="website" />
-    <link rel="canonical" href="https://countdown.example.com" />
-
-    <script type="application/ld+json" set:html={JSON.stringify({
-      "@context": "https://schema.org",
-      "@type": "WebApplication",
-      "name": "Countdown Game",
-      "description": "A realtime multiplayer countdown game where players click to decrement a shared daily counter. The player who reaches 0 wins and their name is recorded as the day's winner.",
-      "url": "https://countdown.example.com",
-      "applicationCategory": "Game",
-      "offers": {
-        "@type": "Offer",
-        "price": "0",
-        "priceCurrency": "USD"
-      }
-    })}></script>
+    <title>Countdown Game</title>
+    <meta name="description" content="A realtime multiplayer countdown game. Click to decrement the shared counter. The player who reaches 0 wins!" />
   </head>
   <body class="bg-white min-h-screen flex items-center justify-center p-4 font-sans">
     <main class="flex flex-col justify-center items-center w-full h-screen">
-      <CountdownWidget />
+      <CountdownGame client:only="react" />
     </main>
   </body>
 </html>
