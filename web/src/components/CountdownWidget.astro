@@ -1,0 +1,224 @@
+---
+// Server-side Astro component (no JS by default)
+---
+
+<div id="click-toasts" class="pointer-events-none fixed inset-0 flex justify-center items-center overflow-hidden"></div>
+
+<div id="countdown-root" class="flex flex-col justify-center items-center gap-12 select-none" style="display: none;"></div>
+
+<div id="name-form" class="flex justify-center items-center">
+  <input
+    id="name-input"
+    type="text"
+    placeholder="Display Name"
+    class="text-center text-blue-900 text-3xl sm:text-5xl md:text-7xl lg:text-9xl font-bold tracking-wide border-0 border-b-2 border-blue-900 focus:outline-none focus:ring-0 bg-transparent"
+    autocomplete="off"
+    autofocus
+  />
+</div>
+
+<script>
+  interface GameState {
+    counter: number;
+    newClicks: ClickEvent[];
+    winner?: ClickEvent;
+  }
+
+  interface ClickEvent {
+    browserId: string;
+    displayName: string;
+    timestamp: string;
+  }
+
+  class CountdownWidget {
+    // TODO: get this from .env
+    private apiUrl = "http://localhost:3000";
+
+    private browserId: string;
+    private displayName: string = "";
+    private rootElement: HTMLElement | null;
+    private nameFormElement: HTMLElement | null;
+    private gameState: GameState = { counter: 0, newClicks: [] };
+    private isGameWon = false;
+    private isNameSet = false;
+
+    constructor() {
+      this.rootElement = document.getElementById("countdown-root");
+      this.nameFormElement = document.getElementById("name-form");
+      this.browserId = this.getBrowserId();
+
+      if (!this.rootElement || !this.nameFormElement) {
+        console.error("Required elements not found");
+        return;
+      }
+
+      this.checkExistingName();
+    }
+
+    private getBrowserId(): string {
+      let id = localStorage.getItem("browserId");
+      if (!id) {
+        id = crypto.randomUUID?.() || "browser-" + Math.random().toString(36).slice(2);
+        localStorage.setItem("browserId", id);
+      }
+      return id;
+    }
+
+    private checkExistingName(): void {
+      this.connectSSE();
+      const stored = localStorage.getItem("displayName");
+      if (stored) {
+        this.displayName = stored;
+        this.isNameSet = true;
+        this.hideNameForm();
+        this.startGame();
+      } else {
+        this.setupNameForm();
+      }
+    }
+
+    private setupNameForm(): void {
+      const input = document.getElementById("name-input") as HTMLInputElement;
+
+      if (!input) return;
+
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          const name = input.value.trim();
+          if (name) {
+            this.displayName = name;
+            localStorage.setItem("displayName", name);
+            this.isNameSet = true;
+            this.hideNameForm();
+            this.startGame();
+          }
+        }
+      });
+
+      input.focus();
+    }
+
+    private hideNameForm(): void {
+      if (this.nameFormElement) {
+        this.nameFormElement.style.display = "none";
+      }
+      if (this.rootElement) {
+        this.rootElement.style.display = "flex";
+      }
+    }
+
+    private async startGame() {
+      await this.loadGameState();
+      this.setupClickListener();
+      this.render();
+    }
+
+    private setupClickListener() {
+      document.addEventListener("click", () => this.handleClick());
+    }
+
+    private async loadGameState() {
+      try {
+        const response = await fetch(`${this.apiUrl}/api/v1/state`);
+        if (response.ok) {
+          const data = await response.json() as GameState & { winner?: ClickEvent };
+          this.gameState = data;
+          if (data.winner) {
+            this.isGameWon = true;
+          }
+        }
+      } catch (error) {
+        console.error("Failed to load game state:", error);
+      }
+    }
+
+    private connectSSE() {
+      const eventSource = new EventSource(`${this.apiUrl}/api/v1/updates`);
+
+      eventSource.onmessage = (event) => {
+        const data = JSON.parse(event.data) as GameState;
+        this.gameState = data;
+        if (data.winner && !this.isGameWon) {
+          this.isGameWon = true;
+        }
+        data.newClicks.forEach((click) => this.spawnClickToast(click.displayName));
+        if (this.isNameSet) {
+          this.render();
+        }
+      };
+
+      eventSource.onerror = () => {
+        console.error("SSE connection failed");
+        eventSource.close();
+        setTimeout(() => this.connectSSE(), 3000);
+      };
+    }
+
+    private spawnClickToast(displayName: string) {
+      const toastContainer = document.getElementById("click-toasts");
+      if (!toastContainer) return;
+
+      const toast = document.createElement("span");
+      toast.className = "absolute text-sm font-semibold tracking-wide text-gray-400 whitespace-nowrap";
+      toast.style.animation = "fly-up-fade 1s ease-out forwards";
+      toast.textContent = displayName;
+
+      toastContainer.appendChild(toast);
+
+      setTimeout(() => {
+        toast.remove();
+      }, 1000);
+    }
+
+    private async handleClick() {
+      try {
+        const response = await fetch(`${this.apiUrl}/api/v1/clicks`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            browserId: this.browserId,
+            displayName: this.displayName,
+          }),
+        });
+
+        const data = await response.json() as { status: string; winner?: ClickEvent };
+
+        if (data.status === "won" && data.winner) {
+          this.isGameWon = true;
+          this.gameState.winner = data.winner;
+          this.gameState.counter = 0;
+          this.render();
+        }
+      } catch (error) {
+        console.error("Failed to submit click:", error);
+      }
+    }
+
+    private render() {
+      if (!this.rootElement) return;
+
+      const counter = this.gameState.counter;
+      const winner = this.gameState.winner;
+
+      if (winner) {
+        this.rootElement.innerHTML = `
+          <div class="text-center">
+            <p class="text-blue-900 text-3xl sm:text-5xl md:text-7xl lg:text-9xl font-bold tracking-wide">
+              🎉 ${winner.displayName} wins! 🎉
+            </p>
+          </div>
+        `;
+      } else {
+        this.rootElement.innerHTML = `
+          <div class="text-center">
+            <p class="text-blue-900 text-3xl sm:text-5xl md:text-7xl lg:text-9xl font-bold tracking-wide">
+              ${counter}
+            </p>
+          </div>
+        `;
+      }
+    }
+  }
+
+  new CountdownWidget();
+</script>

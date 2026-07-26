@@ -1,0 +1,44 @@
+{
+  "name": "countdown",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "start": "concurrently \"tsx src/app.ts\" \"pnpm -C web dev\"",
+    "start:api": "tsx src/app.ts",
+    "start:web": "pnpm -C web dev",
+    "dev": "concurrently \"tsx src/app.ts\" \"pnpm -C web dev\"",
+    "dev:api": "tsx src/app.ts",
+    "dev:web": "pnpm -C web dev",
+    "test": "vitest"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "version": "^11.9.0",
+      "onFail": "download"
+    }
+  },
+  "type": "module",
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.1.1",
+    "@types/supertest": "^6.0.2",
+    "@vitest/ui": "^2.0.5",
+    "concurrently": "^10.0.4",
+    "supertest": "^7.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^7.0.2",
+    "vitest": "^2.0.5"
+  },
+  "dependencies": {
+    "@types/cors": "^2.8.19",
+    "@types/morgan": "^1.9.10",
+    "cors": "^2.8.6",
+    "express": "^5.2.1",
+    "morgan": "^1.11.0"
+  }
+}
