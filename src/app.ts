@@ -2,20 +2,37 @@ import express, { type Express, type Request, type Response } from "express";
 import morgan from "morgan";
 import cors from "cors";
 import { EventEmitter } from "events";
+import fs from "fs";
+import path from "path";
 
 const app: Express = express();
 const port = 3000;
 
 const INITIAL_COUNTER = 10;
+const LEADERBOARD_FILE = path.join(process.cwd(), "leaderboard.json");
+
 let counter = INITIAL_COUNTER;
 let clicks: ClickEvent[] = [];
 let pendingClicks: ClickEvent[] = [];
 let winner: ClickEvent | null = null;
+let totalWins = 0;
+let leaderboardData: Map<string, LeaderboardEntry> = new Map();
 
 interface ClickEvent {
   browserId: string;
   displayName: string;
-  timestamp: Date;
+  timestamp: string;
+}
+
+interface LeaderboardEntry {
+  browserId: string;
+  displayName: string;
+  winCount: number;
+}
+
+interface Player {
+  browserId: string;
+  displayName: string;
 }
 
 type GameEvent =
@@ -23,19 +40,45 @@ type GameEvent =
   | { type: "GAME_OVER"; winner: ClickEvent; newClicks: ClickEvent[] }
   | { type: "GAME_STARTED"; counter: number };
 
-// type ClickEventType = {
-//   type: "CLICK";
-// };
-//
-// type GameOverEvent = {
-//   type: "GAME_OVER";
-// };
-//
-// type NewGameEvent = {
-//   type: "GAME_STARTED";
-// };
-
 const bus = new EventEmitter();
+
+function loadLeaderboard() {
+  try {
+    if (fs.existsSync(LEADERBOARD_FILE)) {
+      const data = JSON.parse(fs.readFileSync(LEADERBOARD_FILE, "utf-8"));
+      leaderboardData = new Map(data);
+    }
+  } catch (error) {
+    console.error("Failed to load leaderboard:", error);
+    leaderboardData = new Map();
+  }
+}
+
+function saveLeaderboard() {
+  try {
+    const data = Array.from(leaderboardData.entries());
+    fs.writeFileSync(LEADERBOARD_FILE, JSON.stringify(data, null, 2));
+  } catch (error) {
+    console.error("Failed to save leaderboard:", error);
+  }
+}
+
+function getPlayers(): Player[] {
+  const seen = new Set<string>();
+  const players: Player[] = [];
+  for (const click of clicks) {
+    if (!seen.has(click.browserId)) {
+      seen.add(click.browserId);
+      players.push({
+        browserId: click.browserId,
+        displayName: click.displayName,
+      });
+    }
+  }
+  return players;
+}
+
+loadLeaderboard();
 
 function emitGameEvent(event: GameEvent) {
   bus.emit("game:event", event);
@@ -53,6 +96,7 @@ function resetGame() {
   winner = null;
   emitGameEvent({ type: "GAME_STARTED", counter });
   console.log("Game reset at", new Date().toISOString());
+  totalWins = 0;
 }
 
 function scheduleNextReset() {
@@ -91,7 +135,13 @@ app.get("/readyz", (req: Request, res: Response) => {
 });
 
 app.get("/api/v1/state", (req: Request, res: Response) => {
-  res.send({ counter, newClicks: [], winner });
+  res.send({
+    counter,
+    newClicks: clicks,
+    winner,
+    totalWins,
+    players: getPlayers(),
+  });
 });
 
 app.post("/api/v1/clicks", (req: Request, res: Response) => {
@@ -109,7 +159,7 @@ app.post("/api/v1/clicks", (req: Request, res: Response) => {
     return;
   }
 
-  const timestamp = new Date();
+  const timestamp = new Date().toISOString();
   const clickEvent = { browserId, displayName, timestamp };
 
   if (counter > 0) {
@@ -119,6 +169,19 @@ app.post("/api/v1/clicks", (req: Request, res: Response) => {
 
     if (counter === 0) {
       winner = clickEvent;
+      totalWins++;
+
+      // Update leaderboard
+      const entry = leaderboardData.get(browserId) || {
+        browserId,
+        displayName,
+        winCount: 0,
+      };
+      entry.displayName = displayName;
+      entry.winCount++;
+      leaderboardData.set(browserId, entry);
+      saveLeaderboard();
+
       emitGameEvent({ type: "GAME_OVER", winner, newClicks: pendingClicks });
       pendingClicks = [];
       res.send({ status: "won", winner });
@@ -137,6 +200,13 @@ app.post("/api/v1/clicks", (req: Request, res: Response) => {
   }
 });
 
+app.get("/api/v1/leaderboard", (req: Request, res: Response) => {
+  const sorted = Array.from(leaderboardData.values()).sort(
+    (a, b) => b.winCount - a.winCount,
+  );
+  res.send(sorted);
+});
+
 app.get("/api/v1/updates", (req: Request, res: Response) => {
   res.setHeader("Cache-Control", "no-cache");
   res.setHeader("Content-Type", "text/event-stream");
@@ -144,23 +214,25 @@ app.get("/api/v1/updates", (req: Request, res: Response) => {
   res.setHeader("Connection", "keep-alive");
   res.flushHeaders();
 
-  res.write(`data: ${JSON.stringify({ counter, newClicks: [], winner })}\n\n`);
+  res.write(
+    `data: ${JSON.stringify({ counter, newClicks: clicks, totalWins, players: getPlayers(), winner })}\n\n`,
+  );
 
   const listener = (event: GameEvent) => {
     switch (event.type) {
       case "CLICK":
         res.write(
-          `data: ${JSON.stringify({ counter: event.counter, newClicks: event.newClicks, winner })}\n\n`,
+          `data: ${JSON.stringify({ counter: event.counter, newClicks: event.newClicks, totalWins, players: getPlayers(), winner })}\n\n`,
         );
         break;
       case "GAME_STARTED":
         res.write(
-          `data: ${JSON.stringify({ counter: event.counter, newClicks: [], winner: null })}\n\n`,
+          `data: ${JSON.stringify({ counter: event.counter, newClicks: [], totalWins: 0, players: [], winner: null })}\n\n`,
         );
         break;
       case "GAME_OVER":
         res.write(
-          `data: ${JSON.stringify({ counter: 0, newClicks: event.newClicks, winner: event.winner })}\n\n`,
+          `data: ${JSON.stringify({ counter: 0, newClicks: event.newClicks, totalWins, players: getPlayers(), winner: event.winner })}\n\n`,
         );
         break;
     }
